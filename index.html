@@ -317,7 +317,7 @@ img{max-width:100%}
       </div>
       <p class="notice" id="mic-hint" hidden>Voice typing is not available in this view. On a phone, tap the microphone on your keyboard to speak an answer.</p>
       <p class="notice" id="localnote" hidden>Your details are saved on this device only. To share them between the two of you, open this page from its link in Claude.</p>
-      <p class="notice" id="nowrite" hidden>You can read everything here, but your account can't change it. Ask the owner of this page to give you Contributor access.</p>
+      <p class="notice" id="nowrite" hidden></p>
     </div>
     <div id="facts"></div>
     <p class="empty-filter" id="nomatch" hidden>No facts match. Clear the search or the filters.</p>
@@ -490,6 +490,7 @@ var SUPABASE_ANON_KEY = "sb_publishable_mZ8EsbOl62W_Fp02LUwnwA_APqy_OOK";   // t
     var so=document.createElement('button');so.className='signout';so.type='button';so.textContent='Sign out';
     so.addEventListener('click',function(){sb.auth.signOut().then(function(){location.reload();});});
     var host=document.querySelector('.since'); if(host)host.appendChild(so);
+    sb.auth.getSession().then(function(r){var u=r.data&&r.data.session&&r.data.session.user;window.__bookEmail=(u&&u.email)||'';if(host&&window.__bookEmail){var who=document.createElement('span');who.className='notice';who.style.margin='0';who.textContent='Signed in as '+window.__bookEmail;host.insertBefore(who,so);}});
   }
   var COPY={
     signin:{h:'Our Book of Us',p:'Sign in with your email and password.',b:'Sign in'},
@@ -704,7 +705,7 @@ var MIC='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14a3 3 0 0 0 3
 
 /* ---------- status ---------- */
 function setStatus(kind){
-  var s=$('status'), map={connecting:'Connecting…',slow:'Still connecting…',saving:'Saving…',saved:'All saved',error:'Could not save',nosave:'Not saving here',local:'Saved on this device',live:'All saved'};
+  var s=$('status'), map={connecting:'Connecting…',slow:'Still connecting…',saving:'Saving…',saved:'All saved',error:'Could not save',nosave:'Saved on this device only',local:'Saved on this device',live:'All saved'};
   s.textContent=map[kind]||kind; s.className='pill'+((kind==='error'||kind==='nosave')?' bad':'');
 }
 
@@ -738,12 +739,12 @@ async function flush(path){
       if(snap.exists)await ref.update(patch); else await ref.set(patch);
     }catch(e){
       failed=true;
-      if(e&&e.code==='invalid_argument'){canWrite=false;setReadOnly(true);$('nowrite').hidden=false;}
+      if(e&&e.code==='invalid_argument'){noWriteMode();}
       else if(e&&e.code==='quota_exceeded'){toast('This page is full. Remove a photo or note, then try again.');}
     }
   }
   w.busy=false;
-  if(failed)setStatus('error'); else if(!anyBusy())setStatus('saved');
+  if(!canWrite)setStatus('nosave'); else if(failed)setStatus('error'); else if(!anyBusy())setStatus('saved');
 }
 function scheduleSave(side,k,val){
   var key=side+':'+k; clearTimeout(timers[key]);
@@ -752,6 +753,12 @@ function scheduleSave(side,k,val){
 function flushNow(side,k,val){
   var key=side+':'+k; if(!timers[key])return; clearTimeout(timers[key]); delete timers[key];
   var a={};a[k]=val;queueWrite('love/'+side,{answers:a});
+}
+function noWriteMode(){
+  if(!canWrite)return; canWrite=false; setStatus('nosave');
+  var em=window.__bookEmail||'This account';
+  $('nowrite').textContent=em+' is not on the approved list, so what you type is kept on this device only and is not shared. Add the email to the allowed table in Supabase (see supabase-setup.sql), then sign in again.';
+  $('nowrite').hidden=false; toast('This account cannot save to the shared book yet. Your changes stay on this device.');
 }
 function setReadOnly(ro){
   document.querySelectorAll('.field:not(.guess),.nameinput,#together').forEach(function(e){e.readOnly=ro;if(e.type==='date')e.disabled=ro;});
@@ -1066,7 +1073,7 @@ function renderNotes(){
 function sendNote(){
   var ta=$('note-text'), text=ta.value.trim(); if(!text)return;
   if(!db){S.notes.unshift({id:'l'+Date.now(),from:meSide,text:text,at:Date.now()});ta.value='';saveLocalSoon();renderNotes();setStatus('local');return;}
-  if(!canWrite){toast('Your account can read notes here but not add them.');return;}
+  if(!canWrite){S.notes.unshift({id:'l'+Date.now(),from:meSide,text:text,at:Date.now()});ta.value='';saveLocalSoon();renderNotes();toast('Kept on this device only.');return;}
   $('note-send').disabled=true; setStatus('saving');
   db.collection('notes').add({from:meSide,text:text,at:Date.now()}).then(function(){ta.value='';setStatus('saved');}).catch(function(e){setStatus('error');toast(e&&e.code==='quota_exceeded'?'This page is full. Delete an old note first.':'The note could not be saved. Try again.');}).then(function(){$('note-send').disabled=!canWrite;});
 }
@@ -1483,7 +1490,7 @@ async function init(){
   if(!window.claude||!window.claude.use){localMode();return;}
   try{db=await window.claude.use('db');}catch(e){db=null;}
   if(!db){localMode();return;}
-    try{var u=await window.claude.use('user'); if(u){var cw=await u.can('data.write'); if(cw===false){canWrite=false;setReadOnly(true);$('nowrite').hidden=false;}}}catch(e){}
+    try{var u=await window.claude.use('user'); if(u){var cw=await u.can('data.write'); if(cw===false){noWriteMode();}}}catch(e){}
   initDictation();
   localLocked=true; setStatus('connecting');
   loadTimer=setTimeout(function(){if(!firstLive){setStatus('slow');localLocked=false;}},10000);
