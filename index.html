@@ -6,7 +6,7 @@
 :root{
   --bg:#FCF4F6; --surface:rgba(255,255,255,.82); --ink:#3B2030; --muted:#85616F; --line:#EBCFD8;
   --accent:#B8325A; --accent-ink:#FFFFFF; --soft:#F8E1E8;
-  --sideL:#8E3A59; --sideR:#A9772A; --gold:#A9772A;
+  --sideL:#A9772A; --sideR:#8E3A59; --gold:#A9772A;
   --font-script:"Pinyon Script","Snell Roundhand",cursive;
   --font-display:"Bodoni Moda","Didot","Bodoni 72",Georgia,serif;
   --font-body:"Jost","Avenir Next","Segoe UI",system-ui,sans-serif;
@@ -14,7 +14,7 @@
 :root[data-theme="dark"]{
   --bg:#000000; --surface:rgba(14,14,18,.76); --ink:#F6F3EF; --muted:#A9A5AE; --line:#2A2A31;
   --accent:#FF8DAE; --accent-ink:#1C0710; --soft:#1B141A;
-  --sideL:#FF9DBA; --sideR:#EBC57F; --gold:#EBC57F; color-scheme:dark;
+  --sideL:#EBC57F; --sideR:#FF9DBA; --gold:#EBC57F; color-scheme:dark;
 }
 :root[data-theme="light"]{color-scheme:light}
 *{box-sizing:border-box}
@@ -1214,8 +1214,8 @@ function buildOfflineHtml(){
   function face(side,cls){var u=safeImg(S.photo[side]);return '<div class="'+cls+' '+side+'">'+(u?'<img src="'+u+'" alt="">':'<span>'+esc(nameOf(side).charAt(0).toUpperCase())+'</span>')+'</div>';}
   function val(f,side){return f.type==='date'?fmtDate(ans(side,f.k)):ans(side,f.k).trim();}
   function catName(id){return CATS.filter(function(c){return c.id===id;})[0].name;}
-  var css=':root{--bg:#FCF4F6;--surface:#fff;--ink:#3B2030;--muted:#85616F;--line:#EBCFD8;--accent:#B8325A;--soft:#F8E1E8;--l:#8E3A59;--r:#A9772A;color-scheme:light dark}'
-   +'@media(prefers-color-scheme:dark){:root{--bg:#000;--surface:#0D0D10;--ink:#F6F3EF;--muted:#A9A5AE;--line:#2A2A31;--accent:#FF8DAE;--soft:#1B141A;--l:#FF9DBA;--r:#EBC57F}}'
+  var css=':root{--bg:#FCF4F6;--surface:#fff;--ink:#3B2030;--muted:#85616F;--line:#EBCFD8;--accent:#B8325A;--soft:#F8E1E8;--l:#A9772A;--r:#8E3A59;color-scheme:light dark}'
+   +'@media(prefers-color-scheme:dark){:root{--bg:#000;--surface:#0D0D10;--ink:#F6F3EF;--muted:#A9A5AE;--line:#2A2A31;--accent:#FF8DAE;--soft:#1B141A;--l:#EBC57F;--r:#FF9DBA}}'
    +'*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Jost","Avenir Next","Segoe UI",system-ui,sans-serif;padding:16px 16px 60px}'
    +'.w{max-width:960px;margin:0 auto}h1{font:400 clamp(2.8rem,12vw,4.6rem)/1.1 "Pinyon Script","Snell Roundhand",cursive;color:var(--accent);text-align:center;margin:10px 0 0}'
    +'.sub{text-align:center;color:var(--muted);letter-spacing:.18em;text-transform:uppercase;font-size:.75rem;margin:0 0 18px}'
@@ -1340,7 +1340,7 @@ async function cardBlob(){
   g=x.createRadialGradient(W,160,0,W,160,700); g.addColorStop(0,'rgba(235,197,127,.2)'); g.addColorStop(1,'rgba(235,197,127,0)'); x.fillStyle=g; x.fillRect(0,0,W,H);
   x.textAlign='center'; x.fillStyle=ROSE; x.font='116px "Pinyon Script","Snell Roundhand",cursive'; x.fillText('Our Book of Us',W/2,180);
   var imgs=await Promise.all([loadImg(safeImg(S.photo.left)),loadImg(safeImg(S.photo.right))]);
-  [['left',W/2-200,ROSE,imgs[0]],['right',W/2+200,GOLD,imgs[1]]].forEach(function(p){
+  [['left',W/2-200,GOLD,imgs[0]],['right',W/2+200,ROSE,imgs[1]]].forEach(function(p){
     var cx=p[1],cy=400,r=130;
     x.save(); x.beginPath(); x.arc(cx,cy,r,0,Math.PI*2); x.closePath(); x.clip();
     if(p[3]){x.drawImage(p[3],cx-r,cy-r,r*2,r*2);}else{x.fillStyle='#1B141A';x.fillRect(cx-r,cy-r,r*2,r*2);x.fillStyle=p[2];x.font='130px "Pinyon Script",cursive';x.textBaseline='middle';x.fillText(nameOf(p[0]).charAt(0).toUpperCase(),cx,cy+8);x.textBaseline='alphabetic';}
@@ -1355,7 +1355,7 @@ async function cardBlob(){
   var cmp=F.filter(function(f){return !f.nm&&ans('left',f.k).trim()&&ans('right',f.k).trim();}).length;
   var stats=[[fillCount('left')+fillCount('right'),'pages written'],[sameCount(),'answers in common'],[S.notes.length,'love notes']];
   stats.forEach(function(st,i){var cx=W/2+(i-1)*320; x.fillStyle=INK; x.font='600 82px "Bodoni Moda",Georgia,serif'; x.fillText(String(st[0]),cx,1040); x.fillStyle=MUTED; x.font='28px "Jost",sans-serif'; x.fillText(st[1],cx,1084);});
-  [['left',W/2-290,ROSE],['right',W/2+290,GOLD]].forEach(function(p){
+  [['left',W/2-290,GOLD],['right',W/2+290,ROSE]].forEach(function(p){
     var pc=pctOf(fillCount(p[0]),F.length),bw=380,bx=p[1]-bw/2,by=1170;
     x.fillStyle=LINE; x.fillRect(bx,by,bw,12); x.fillStyle=p[2]; x.fillRect(bx,by,bw*pc/100,12);
     x.fillStyle=MUTED; x.font='28px "Jost",sans-serif'; x.fillText(nameOf(p[0])+' · '+pc+'%',p[1],by+54,bw);
