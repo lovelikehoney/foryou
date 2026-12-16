@@ -243,6 +243,12 @@ img{max-width:100%}
 .lastnote{margin-top:10px;padding:10px 12px;border-radius:14px;background:var(--bg);border:1px solid var(--line);font-size:.9rem;overflow-wrap:anywhere;white-space:pre-wrap}
 .lastnote small{display:block;color:var(--muted);font-size:.74rem;margin-bottom:2px}
 @media (prefers-reduced-motion: reduce){.icon-btn{transition:none}}
+.gate form{max-height:100%;overflow:auto}
+.gate .pw{position:relative}.gate .pw input{padding-right:72px}
+.gate .eye{position:absolute;right:6px;top:50%;transform:translateY(-50%);border:0;background:transparent;color:var(--accent);cursor:pointer;font-size:.8rem;padding:6px 8px}
+.gate .links{display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap}
+.linkbtn{border:0;background:transparent;color:var(--accent);text-decoration:underline;cursor:pointer;font-size:.85rem;padding:6px 2px}
+.gate .err.ok{color:var(--gold)}
 </style></head><body>
 
 <div class="wrap">
@@ -376,13 +382,16 @@ img{max-width:100%}
 
 
 <div class="gate" id="gate" hidden>
-  <form id="gate-form" autocomplete="on">
-    <h2>Our Book of Us</h2>
-    <p>Sign in with the email and password you set up for the two of you.</p>
-    <input id="g-email" type="email" autocomplete="username" placeholder="Email" required aria-label="Email">
-    <input id="g-pass" type="password" autocomplete="current-password" placeholder="Password" required aria-label="Password">
-    <div class="err" id="g-err" role="alert"></div>
+  <form id="gate-form" autocomplete="on" novalidate>
+    <h2 id="g-title">Our Book of Us</h2>
+    <p id="g-sub">Sign in with your email and password.</p>
+    <input id="g-email" type="email" autocomplete="username" placeholder="Email" aria-label="Email" inputmode="email" autocapitalize="none" spellcheck="false">
+    <div class="pw" id="g-pw"><input id="g-pass" type="password" autocomplete="current-password" placeholder="Password" aria-label="Password"><button class="eye" id="g-eye" type="button" aria-pressed="false">Show</button></div>
+    <input id="g-pass2" type="password" autocomplete="new-password" placeholder="Repeat password" aria-label="Repeat password" hidden>
+    <div class="err" id="g-err" role="alert" aria-live="polite"></div>
     <button class="btn solid" type="submit" id="g-btn">Sign in</button>
+    <button class="linkbtn" type="button" id="g-resend" hidden>Send the confirmation email again</button>
+    <div class="links"><button class="linkbtn" type="button" id="g-forgot">Forgot password?</button><button class="linkbtn" type="button" id="g-toggle">Create an account</button><button class="linkbtn" type="button" id="g-back" hidden>Back to sign in</button></div>
   </form>
 </div>
 
@@ -470,7 +479,10 @@ var SUPABASE_ANON_KEY = "sb_publishable_mZ8EsbOl62W_Fp02LUwnwA_APqy_OOK";   // t
   function $(i){return document.getElementById(i);}
   if(!configured)return;
   sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY,{auth:{persistSession:true,autoRefreshToken:true}});
-  var gate=$('gate'), done=false;
+  var gate=$('gate'), done=false, mode='signin';
+  var hashStr=(location.hash||'')+'&'+(location.search||'');
+  var recovering=/type=recovery/.test(hashStr);
+  function backUrl(){return location.origin+location.pathname;}
   function enter(){
     if(done)return; done=true; gate.hidden=true; signedInResolve();
     sb.channel('docs-live').on('postgres_changes',{event:'*',schema:'public',table:'docs'},rerunAll).subscribe();
@@ -479,14 +491,100 @@ var SUPABASE_ANON_KEY = "sb_publishable_mZ8EsbOl62W_Fp02LUwnwA_APqy_OOK";   // t
     so.addEventListener('click',function(){sb.auth.signOut().then(function(){location.reload();});});
     var host=document.querySelector('.since'); if(host)host.appendChild(so);
   }
-  sb.auth.getSession().then(function(r){if(r.data&&r.data.session)enter();else gate.hidden=false;});
+  var COPY={
+    signin:{h:'Our Book of Us',p:'Sign in with your email and password.',b:'Sign in'},
+    signup:{h:'Create account',p:'Use your approved email address. Choose a password of at least 8 characters.',b:'Create account'},
+    forgot:{h:'Forgot password',p:'Enter your email and we will send you a link to choose a new one.',b:'Send reset link'},
+    reset:{h:'Choose a new password',p:'Pick a new password of at least 8 characters.',b:'Save new password'}
+  };
+  function msg(t,ok){var e=$('g-err');e.textContent=t||'';e.className='err'+(ok?' ok':'');}
+  function setMode(m,keep){
+    mode=m; var c=COPY[m];
+    $('g-title').textContent=c.h; $('g-sub').textContent=c.p; $('g-btn').textContent=c.b;
+    var showEmail=m!=='reset', showPw=m!=='forgot', showPw2=m==='signup'||m==='reset';
+    $('g-email').hidden=!showEmail; $('g-pw').hidden=!showPw; $('g-pass2').hidden=!showPw2;
+    $('g-pass').autocomplete=m==='signin'?'current-password':'new-password';
+    $('g-forgot').hidden=m!=='signin'; $('g-toggle').hidden=!(m==='signin'||m==='signup');
+    $('g-toggle').textContent=m==='signin'?'Create an account':'I already have an account';
+    $('g-back').hidden=m!=='forgot'; $('g-resend').hidden=true;
+    $('g-pass').value=''; $('g-pass2').value='';
+    if(!keep)msg('');
+    gate.hidden=false;
+  }
+  function friendly(err,context){
+    var m=((err&&err.message)||'').toLowerCase(), st=err&&err.status;
+    if(st===429||/rate limit|too many/.test(m))return 'Too many tries. Please wait a minute and try again.';
+    if(/not confirmed/.test(m))return 'Please confirm your email first. Use the link we sent you.';
+    if(/invalid login|invalid credentials/.test(m))return 'That email or password is not right.';
+    if(/database error|not on the approved/.test(m))return 'That email is not on the approved list.';
+    if(/already registered|already been registered/.test(m))return 'That email already has an account. Try signing in.';
+    if(/same password|different from the old/.test(m))return 'Choose a password you have not used before.';
+    if(/weak|at least|short/.test(m))return 'That password is too weak. Use at least 8 characters.';
+    if(/session|jwt|expired/.test(m))return 'That link has expired. Ask for a new reset link.';
+    if(/network|fetch/.test(m))return 'Could not reach the server. Check your connection.';
+    return context==='signup'?'The account could not be created. Try again.':'Something went wrong. Please try again.';
+  }
+  sb.auth.onAuthStateChange(function(ev){if(ev==='PASSWORD_RECOVERY'&&!done){recovering=true;setMode('reset');}});
+  sb.auth.getSession().then(function(r){
+    var errMatch=/error_description=([^&]+)/.exec(hashStr);
+    if(recovering&&r.data&&r.data.session){setMode('reset');return;}
+    if(errMatch||/error=access_denied/.test(hashStr)){setMode('forgot');msg('That link has expired or was already used. Send yourself a new one.');try{history.replaceState(null,'',backUrl());}catch(e){}return;}
+    if(r.data&&r.data.session)enter(); else setMode('signin');
+  });
+  $('g-eye').addEventListener('click',function(){
+    var show=$('g-pass').type==='password'; $('g-pass').type=show?'text':'password'; $('g-pass2').type=show?'text':'password';
+    this.textContent=show?'Hide':'Show'; this.setAttribute('aria-pressed',show?'true':'false');
+  });
+  $('g-forgot').addEventListener('click',function(){setMode('forgot');});
+  $('g-back').addEventListener('click',function(){setMode('signin');});
+  $('g-toggle').addEventListener('click',function(){setMode(mode==='signin'?'signup':'signin');});
+  $('g-resend').addEventListener('click',function(){
+    var em=$('g-email').value.trim(); if(!em)return; var b=this; b.disabled=true;
+    sb.auth.resend({type:'signup',email:em,options:{emailRedirectTo:backUrl()}}).then(function(r){b.disabled=false;msg(r.error?friendly(r.error):'Confirmation email sent. Check your inbox and spam folder.',!r.error);});
+  });
   $('gate-form').addEventListener('submit',function(e){
-    e.preventDefault(); $('g-err').textContent=''; $('g-btn').disabled=true;
-    sb.auth.signInWithPassword({email:$('g-email').value.trim(),password:$('g-pass').value}).then(function(r){
-      $('g-btn').disabled=false;
-      if(r.error){$('g-err').textContent='That email or password is not right.';return;}
-      enter();
-    });
+    e.preventDefault(); msg(''); $('g-resend').hidden=true;
+    var email=$('g-email').value.trim(), pw=$('g-pass').value, pw2=$('g-pass2').value, btn=$('g-btn');
+    function need(c,t){if(!c)msg(t);return c;}
+    function busy(on){btn.disabled=on;}
+    if(mode!=='reset'&&!need(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email),'Enter a valid email address.'))return;
+    if(mode==='signin'){
+      if(!need(pw,'Enter your password.'))return;
+      busy(true);
+      sb.auth.signInWithPassword({email:email,password:pw}).then(function(r){
+        busy(false);
+        if(r.error){msg(friendly(r.error));if(/not confirmed/i.test(r.error.message||''))$('g-resend').hidden=false;return;}
+        enter();
+      },function(er){busy(false);msg(friendly(er));});
+    }else if(mode==='signup'){
+      if(!need(pw.length>=8,'Use at least 8 characters for your password.'))return;
+      if(!need(pw===pw2,'The two passwords do not match.'))return;
+      busy(true);
+      sb.auth.signUp({email:email,password:pw,options:{emailRedirectTo:backUrl()}}).then(function(r){
+        busy(false);
+        if(r.error){msg(friendly(r.error,'signup'));return;}
+        if(r.data&&r.data.session){enter();return;}
+        setMode('signin',true); $('g-email').value=email;
+        msg('Account created. Open the confirmation email we just sent, then sign in here.',true);
+      },function(er){busy(false);msg(friendly(er,'signup'));});
+    }else if(mode==='forgot'){
+      busy(true);
+      sb.auth.resetPasswordForEmail(email,{redirectTo:backUrl()}).then(function(r){
+        busy(false);
+        if(r.error&&(r.error.status===429||/rate limit/i.test(r.error.message||''))){msg(friendly(r.error));return;}
+        msg('If that email has an account, a reset link is on its way. Check your inbox and spam folder.',true);
+      },function(er){busy(false);msg(friendly(er));});
+    }else{
+      if(!need(pw.length>=8,'Use at least 8 characters for your password.'))return;
+      if(!need(pw===pw2,'The two passwords do not match.'))return;
+      busy(true);
+      sb.auth.updateUser({password:pw}).then(function(r){
+        busy(false);
+        if(r.error){msg(friendly(r.error));return;}
+        recovering=false; try{history.replaceState(null,'',backUrl());}catch(e){}
+        enter();
+      },function(er){busy(false);msg(friendly(er));});
+    }
   });
 })();
 </script>
@@ -1250,164 +1348,4 @@ function renderOverview(){
       +'<p class="vs">'+(diff===0?'Exactly the same height':esc(hl>hr?L:R)+' is '+diff+' cm taller ('+inch.toFixed(1)+' in)')+'</p>';
   }else{
     $('heights').innerHTML='<p class="sub">Write both heights in Body and health (for example 178 cm or 5\'10) and they will stand side by side here.</p><button class="btn" type="button" data-jump="body">Add heights</button>';
-  }
-  /* milestones */
-  var mh='';
-  if(n==null){mh='<p class="sub">Add your together-since date under the names to count toward 100, 365 and 1,000 days.</p>';}
-  else{
-    var nx=MILESTONES.filter(function(m){return m>n;})[0]||(Math.ceil((n+1)/365)*365), pv=MILESTONES.filter(function(m){return m<=n;}).pop()||0;
-    var pg=pctOf(n-pv,nx-pv), p0=parseDate(S.together), when=new Date(p0.y,p0.m-1,p0.d+nx);
-    mh='<div class="common"><div><strong style="font-family:var(--font-display);font-size:1.7rem">Day '+nx.toLocaleString()+'</strong><div class="sub">in '+(nx-n).toLocaleString()+' days, on '+esc(when.toLocaleDateString(undefined,{day:'numeric',month:'long',year:'numeric'}))+'</div></div></div><div class="tr both" style="height:10px;margin:12px 0 4px"><i style="width:'+pg+'%"></i></div><div class="sub">'+n.toLocaleString()+' of '+nx.toLocaleString()+' days · '+pg+'% of the way from day '+pv.toLocaleString()+'</div>';
-  }
-  $('miles').innerHTML=mh;
-  /* ages */
-  function ageRow(side){var d=ans(side,'dob'),a=ageOf(d),p=parseDate(d);if(!p)return '<div class="rowline"><span>'+esc(nameOf(side))+'</span><span>Add a birthday</span></div>';var bd=daysToBday(d);return '<div class="rowline"><span>'+esc(nameOf(side))+'</span><span>'+(a!=null?'Age '+a+' · ':'')+zodiac(p)+' · '+(bd===0?'birthday today':bd+' days to go')+'</span></div>';}
-  var al=ageOf(ans('left','dob')),ar=ageOf(ans('right','dob'));
-  $('ages').innerHTML=ageRow('left')+ageRow('right')+((al!=null&&ar!=null)?'<div class="rowline"><span>Age gap</span><span>'+Math.abs(al-ar)+(Math.abs(al-ar)===1?' year':' years')+'</span></div>':'');
-  /* notes */
-  var days=[],t0=today0(),i;
-  for(i=13;i>=0;i--){days.push(new Date(t0.getFullYear(),t0.getMonth(),t0.getDate()-i).getTime());}
-  var cnt=days.map(function(d0){return S.notes.filter(function(x){return x.at>=d0&&x.at<d0+864e5;}).length;}), cm=Math.max.apply(null,cnt.concat([1]));
-  var bars=cnt.map(function(v,k){var bh=v?Math.max(6,v/cm*48):3;return '<rect x="'+(k*20+2)+'" y="'+(54-bh)+'" width="14" height="'+bh+'" rx="4" fill="'+(v?'var(--accent)':'var(--line)')+'"/>';}).join('');
-  var ln=S.notes[0], nh='<div class="legend"><span><i style="background:var(--sideL)"></i>'+esc(L)+' '+nl+'</span><span><i style="background:var(--sideR)"></i>'+esc(R)+' '+nr+'</span></div>'
-    +'<div class="tr" style="height:10px;display:flex"><i style="width:'+pctOf(nl,S.notes.length)+'%;background:var(--sideL);border-radius:9px 0 0 9px"></i><i style="width:'+(S.notes.length?100-pctOf(nl,S.notes.length):0)+'%;background:var(--sideR);border-radius:0 9px 9px 0"></i></div>'
-    +'<div class="sub" style="margin-top:12px">Last 14 days</div><svg class="hchart" viewBox="0 0 280 60" style="max-width:100%" role="img" aria-label="Notes in the last 14 days">'+bars+'</svg>';
-  if(ln)nh+='<div class="lastnote"><small>Latest from '+esc(nameOf(ln.from==='right'?'right':'left'))+'</small>'+esc(String(ln.text||'').slice(0,160))+(String(ln.text||'').length>160?'…':'')+'</div>';
-  $('notestats').innerHTML=nh;
-  /* still to fill */
-  var rows=CATS.map(function(c){
-    var fs=F.filter(function(f){return f.cat===c.id;}),ml=fs.filter(function(f){return !ans('left',f.k).trim();}).length,mr=fs.filter(function(f){return !ans('right',f.k).trim();}).length;
-    return (ml+mr)?'<button class="jump" type="button" data-jump="'+c.id+'"><span>'+esc(c.name)+'</span><span>'+esc(L)+' '+ml+' · '+esc(R)+' '+mr+' to go</span></button>':'';
-  }).join('');
-  $('tofill').innerHTML=rows||'<p class="sub">Every page is written. Beautiful.</p>';
-}
-
-/* ---------- tabs ---------- */
-function showTab(name){
-  activeTab=name;
-  document.querySelectorAll('.tab').forEach(function(t){t.setAttribute('aria-selected',t.dataset.tab===name?'true':'false');});
-  ['overview','table','slides','notes','quiz'].forEach(function(n){$('tab-'+n).hidden=n!==name;});
-  if(name==='overview')renderOverview();
-  if(name!=='slides')stopPlay();
-  if(name==='slides')requestAnimationFrame(function(){$('deck').scrollTo({left:deckIdx*$('deck').clientWidth,behavior:'auto'});});
-  if(name==='quiz')renderQuiz(!Q.cur);
-}
-
-/* ---------- data wiring ---------- */
-function onSide(side,snap){
-  var d=snap.exists?(snap.data()||{}):{};
-  var rn=typeof d.name==='string'?d.name:'', ra=Object.assign({},(d.answers&&typeof d.answers==='object')?d.answers:{});
-  var live=!(snap.metadata&&snap.metadata.fromCache);
-  if(live&&!mergedUp[side]){
-    mergedUp[side]=true;
-    var l=LOCAL0&&LOCAL0[side];
-    if(l&&typeof l==='object'&&canWrite){
-      var patch={},has=false,add={};
-      if(!rn.trim()&&typeof l.name==='string'&&l.name.trim()){patch.name=l.name;rn=l.name;has=true;}
-      var la=(l.answers&&typeof l.answers==='object')?l.answers:{};
-      Object.keys(la).forEach(function(k){var v=la[k];if(KNOWN[k]&&typeof v==='string'&&v.trim()&&!(typeof ra[k]==='string'&&ra[k].trim())){add[k]=v;has=true;}});
-      if(Object.keys(add).length){patch.answers=add;ra=Object.assign(ra,add);}
-      if(has)queueWrite('love/'+side,patch);
-    }
-    checkUnlock();
-  }
-  S[side].name=rn; S[side].answers=ra;
-  gotLive(snap); pullInputs(); derived(); saveLocalSoon();
-}
-var loadTimer=null;
-function gotLive(snap){
-  if(snap&&snap.metadata&&snap.metadata.fromCache)return;
-  if(!firstLive){firstLive=true;clearTimeout(loadTimer);if(!anyBusy())setStatus('saved');}
-}
-function backupJson(){
-  return JSON.stringify({v:1,app:'Our Book of Us',left:{name:S.left.name,answers:S.left.answers},right:{name:S.right.name,answers:S.right.answers},photo:S.photo,together:S.together,notes:S.notes.map(function(n){return {from:n.from,text:n.text,at:n.at};})},null,1);
-}
-function restoreFrom(text){
-  var o; try{o=JSON.parse(text);}catch(e){toast('That does not look like a backup.');return;}
-  if(!o||typeof o!=='object'||!(o.left||o.right)){toast('That does not look like a backup.');return;}
-  var n=0;
-  SIDES.forEach(function(side){
-    var b=o[side]; if(!b||typeof b!=='object')return; var patch={answers:{}};
-    if(typeof b.name==='string'&&b.name.trim()){S[side].name=b.name.slice(0,40);patch.name=S[side].name;n++;}
-    if(b.answers&&typeof b.answers==='object')Object.keys(b.answers).forEach(function(k){var v=b.answers[k];if(KNOWN[k]&&typeof v==='string'&&v.trim()){var vv=v.slice(0,500);S[side].answers[k]=vv;patch.answers[k]=vv;n++;}});
-    queueWrite('love/'+side,patch);
-    var u=o.photo&&safeImg(o.photo[side]); if(u){S.photo[side]=u;queueWrite('photos/'+side,{data:u});n++;}
-  });
-  if(parseDate(o.together)){S.together=o.together;queueWrite('love/us',{together:o.together});}
-  pullInputs(); derived(); toast(n?'Backup restored.':'That backup had nothing to restore.');
-}
-async function init(){
-  LOCAL0=readLocal();
-  if(LOCAL0&&typeof LOCAL0==='object'){
-    SIDES.forEach(function(side){
-      var l=LOCAL0[side]; if(!l||typeof l!=='object')return;
-      S[side].name=typeof l.name==='string'?l.name.slice(0,40):'';
-      var a={}; if(l.answers&&typeof l.answers==='object')Object.keys(l.answers).forEach(function(k){if(KNOWN[k]&&typeof l.answers[k]==='string')a[k]=l.answers[k];});
-      S[side].answers=a;
-      if(LOCAL0.photo&&typeof LOCAL0.photo==='object')S.photo[side]=safeImg(LOCAL0.photo[side]);
-    });
-    if(parseDate(LOCAL0.together))S.together=LOCAL0.together;
-    if(Array.isArray(LOCAL0.notes))S.notes=LOCAL0.notes.filter(function(n){return n&&typeof n.text==='string';}).slice(0,200).map(function(n){return {id:String(n.id||('l'+n.at)),from:n.from==='right'?'right':'left',text:n.text.slice(0,600),at:+n.at||0};});
-  }
-  buildPerson('left'); buildPerson('right'); buildTable(); buildSlides(); renderSegs(); pullInputs(); derived(); renderNotes(); renderQuiz(true); applyFilter(); wireTop();
-  document.querySelectorAll('.tab').forEach(function(t){t.addEventListener('click',function(){showTab(t.dataset.tab);});});
-  $('note-send').addEventListener('click',sendNote);
-  $('together').addEventListener('change',function(){S.together=$('together').value;derived();queueWrite('love/us',{together:S.together});});
-  try{dl=(window.claude&&window.claude.use)?await window.claude.use('downloads'):null;}catch(e){dl=null;}
-  $('bk-download').addEventListener('click',function(){
-    saveFile('Our-Book-of-Us-backup.json',backupJson()).then(function(){toast('Backup saved.');}).catch(function(e){if(!e||e.code!=='declined')toast('The backup could not be saved here. Use Show backup text instead.');});
-  });
-  $('offline').addEventListener('click',function(){
-    saveFile('Our-Book-of-Us-offline.html',buildOfflineHtml()).then(function(){toast('Offline book saved. Open it any time, no internet needed.');}).catch(function(e){if(!e||e.code!=='declined')toast('The download could not start here. Open this page in a normal browser tab and try again.');});
-  });
-  $('export').addEventListener('click',function(){
-    saveFile('Our-Book-of-Us.txt',buildKeepsake()).then(function(){toast('Saved.');}).catch(function(e){if(!e||e.code!=='declined')toast('The file could not be saved here.');});
-  });
-  $('bk-show').addEventListener('click',function(){
-    var t=$('bk-text'); t.value=backupJson(); t.focus(); t.select();
-    try{navigator.clipboard.writeText(t.value).then(function(){toast('Backup copied.');},function(){toast('Backup shown. Copy it from the box.');});}catch(e){toast('Backup shown. Copy it from the box.');}
-  });
-  $('bk-restore').addEventListener('click',function(){var v=$('bk-text').value.trim();if(!v){toast('Paste a backup into the box first.');return;}restoreFrom(v);});
-  $('bk-file').addEventListener('change',function(){
-    var f=this.files&&this.files[0]; if(!f)return; var fr=new FileReader();
-    fr.onload=function(){restoreFrom(String(fr.result||''));}; fr.onerror=function(){toast('That file could not be read.');}; fr.readAsText(f); this.value='';
-  });
-  document.addEventListener('fullscreenchange',function(){$('full').textContent=document.fullscreenElement?'Exit full screen':'Full screen';});
-  window.addEventListener('pagehide',saveLocalNow);
-  document.addEventListener('visibilitychange',function(){if(document.hidden)saveLocalNow();});
-
-  function localMode(msg){
-    $('localnote').hidden=false; if(msg)$('localnote').textContent=msg;
-    setStatus('local'); initDictation();
-  }
-  if(!window.claude||!window.claude.use){localMode();return;}
-  try{db=await window.claude.use('db');}catch(e){db=null;}
-  if(!db){localMode();return;}
-    try{var u=await window.claude.use('user'); if(u){var cw=await u.can('data.write'); if(cw===false){canWrite=false;setReadOnly(true);$('nowrite').hidden=false;}}}catch(e){}
-  initDictation();
-  localLocked=true; setStatus('connecting');
-  loadTimer=setTimeout(function(){if(!firstLive){setStatus('slow');localLocked=false;}},10000);
-  var onErr=function(){setStatus('error');localLocked=false;};
-  var live=function(snap){return !(snap.metadata&&snap.metadata.fromCache);};
-  var extra={photos:false,together:false,notes:false};
-  SIDES.forEach(function(side){db.doc('love/'+side).onSnapshot(function(snap){onSide(side,snap);},onErr);});
-  db.doc('love/us').onSnapshot(function(snap){
-    var d=snap.exists?(snap.data()||{}):{}, t=typeof d.together==='string'?d.together:'';
-    if(live(snap)&&!extra.together){extra.together=true;if(!t&&canWrite&&LOCAL0&&parseDate(LOCAL0.together)){t=LOCAL0.together;queueWrite('love/us',{together:t});}}
-    S.together=t; gotLive(snap); pullInputs(); derived(); saveLocalSoon();
-  },onErr);
-  db.collection('photos').onSnapshot(function(snap){
-    var p={left:'',right:''}; snap.docs.forEach(function(d){if(d.id==='left'||d.id==='right'){var x=d.data()||{};p[d.id]=safeImg(x.data);}});
-    if(live(snap)&&!extra.photos){extra.photos=true;SIDES.forEach(function(side){var u=LOCAL0&&LOCAL0.photo?safeImg(LOCAL0.photo[side]):'';if(!p[side]&&u&&canWrite){p[side]=u;queueWrite('photos/'+side,{data:u});}});}
-    S.photo=p; gotLive(snap); derived(); saveLocalSoon();
-  },onErr);
-  db.collection('notes').orderBy('at','desc').limit(200).onSnapshot(function(snap){
-    S.notes=snap.docs.map(function(d){var x=d.data()||{};return {id:d.id,from:x.from,text:x.text,at:x.at};});
-    if(live(snap)&&!extra.notes){extra.notes=true;if(!S.notes.length&&canWrite&&LOCAL0&&Array.isArray(LOCAL0.notes)){LOCAL0.notes.slice(0,50).forEach(function(n){if(n&&typeof n.text==='string')db.collection('notes').add({from:n.from==='right'?'right':'left',text:n.text.slice(0,600),at:+n.at||Date.now()}).catch(function(){});});}}
-    gotLive(snap); renderNotes(); saveLocalSoon();
-  },onErr);
-}
-init();
-})();
-</script>
-</body></html>
+ 
