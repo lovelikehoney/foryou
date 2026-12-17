@@ -320,6 +320,14 @@ img{max-width:100%}
 .person.locked .avatar{cursor:default}.person.locked .avatar .cam{display:none}
 .person.locked .nameinput{border-bottom-style:solid;border-bottom-color:transparent}
 .seg button:disabled{opacity:.45;cursor:not-allowed}
+
+.resumebar{display:flex;justify-content:center;margin:10px 0 0}
+.mine-cat{margin:14px 0 2px;font-family:var(--font-display);font-style:italic;color:var(--accent);font-size:1.05rem}
+.mine-row{align-items:flex-start}
+.mine-row span:first-child{flex:0 0 42%;text-align:left}
+.mine-row span:last-child{flex:1;overflow-wrap:anywhere;color:var(--ink)}
+.cell.pulse .field{animation:pulse 1.8s ease-out}
+@keyframes pulse{0%,100%{box-shadow:0 0 0 0 transparent}25%{box-shadow:0 0 0 4px var(--side)}}
 </style></head><body>
 
 <div class="wrap">
@@ -340,6 +348,7 @@ img{max-width:100%}
   </section>
 
   <p class="notice whoami" id="whoami" hidden></p>
+  <div class="resumebar" id="resumebar" hidden><button class="btn solid" id="resume" type="button"></button></div>
   <div class="since">
     <label for="together">Together since</label>
     <input type="date" id="together">
@@ -356,6 +365,7 @@ img{max-width:100%}
   <!-- OVERVIEW -->
   <section id="tab-overview" role="tabpanel" aria-label="Overview">
     <div class="kpis" id="kpis"></div>
+    <div class="card" id="mine-card" style="margin-top:14px" hidden><h3>Your saved details</h3><p class="sub" id="mine-sub"></p><div id="mine"></div></div>
     <div class="grid2">
       <div class="card"><h3>Pages written</h3><div class="rings" id="rings"></div></div>
       <div class="card"><h3>What we share</h3><div id="common"></div></div>
@@ -821,9 +831,23 @@ var W={}, timers={};
 var OWNER_ACTIVE=false, MYSIDE=null, MIGRATED=false, allLoaded=false, LOADED={};
 try{MIGRATED=localStorage.getItem('bookOfUs.migrated.v1')==='1';}catch(e){}
 function canEditSide(side){return !OWNER_ACTIVE||side===MYSIDE;}
-var DIRTY_KEY='bookOfUs.unsynced.v1', DIRTY={}, retryT=null;
-try{DIRTY=JSON.parse(localStorage.getItem(DIRTY_KEY)||'{}')||{};}catch(e){DIRTY={};}
-function saveDirty(){try{if(Object.keys(DIRTY).length)localStorage.setItem(DIRTY_KEY,JSON.stringify(DIRTY));else localStorage.removeItem(DIRTY_KEY);}catch(e){}}
+var DIRTY_KEY='bookOfUs.unsynced.v1', DIRTY={}, retryT=null, EMAIL=null;
+function jKey(sfx){return DIRTY_KEY+(sfx?'.'+sfx:'');}
+function readJ(k){try{return JSON.parse(localStorage.getItem(k)||'{}')||{};}catch(e){return {};}}
+function saveDirty(){try{var k=jKey(EMAIL||'pending');if(Object.keys(DIRTY).length)localStorage.setItem(k,JSON.stringify(DIRTY));else localStorage.removeItem(k);}catch(e){}}
+function adoptJournal(email){
+  var mine=readJ(jKey(email)), legacy=readJ(jKey('')), pend=DIRTY, rest={};
+  [[legacy,true],[readJ(jKey('pending')),false],[pend,false]].forEach(function(pair){
+    var src=pair[0];
+    Object.keys(src).forEach(function(p){
+      var m=/^(love|photos)\/(left|right)$/.exec(p);
+      if(m&&!canEditSide(m[2])){if(pair[1])rest[p]=src[p];return;}
+      mine[p]=merge(mine[p]||{},JSON.parse(JSON.stringify(src[p])));
+    });
+  });
+  DIRTY=mine; EMAIL=email; saveDirty();
+  try{localStorage.removeItem(jKey('pending'));if(Object.keys(rest).length)localStorage.setItem(jKey(''),JSON.stringify(rest));else localStorage.removeItem(jKey(''));}catch(e){}
+}
 function hasDirty(){return Object.keys(DIRTY).length>0;}
 function markDirty(path,patch){if(!window.__bookSync)return;DIRTY[path]=merge(DIRTY[path]||{},JSON.parse(JSON.stringify(patch)));saveDirty();}
 function pruneSent(cur,sent){Object.keys(sent).forEach(function(k){var sv=sent[k];if(sv&&typeof sv==='object'){if(cur[k]&&typeof cur[k]==='object'){pruneSent(cur[k],sv);if(!Object.keys(cur[k]).length)delete cur[k];}}else if(cur[k]===sv)delete cur[k];});}
@@ -836,16 +860,19 @@ function replayDirty(){
 function scheduleRetry(){if(retryT)return;retryT=setTimeout(function(){retryT=null;replayDirty();},6000);}
 window.__bookResume=function(){replayDirty();};
 var LS_KEY='bookOfUs.v1', LOCAL0=null, localLocked=false, lsTimer=null, mergedUp={left:false,right:false};
-function readLocal(){try{var r=localStorage.getItem(LS_KEY);return r?JSON.parse(r):null;}catch(e){return null;}}
+function readLocal(sfx){try{var r=localStorage.getItem(LS_KEY+(sfx?'.'+sfx:''));return r?JSON.parse(r):null;}catch(e){return null;}}
+function lsKey(){return LS_KEY+((window.__bookSync&&EMAIL)?'.'+EMAIL:'');}
 function saveLocalNow(){
   if(localLocked)return;
-  try{localStorage.setItem(LS_KEY,JSON.stringify({v:1,left:S.left,right:S.right,photo:S.photo,together:S.together,notes:S.notes}));}catch(e){}
+  if(window.__bookSync&&!EMAIL)return;
+  try{localStorage.setItem(lsKey(),JSON.stringify({v:1,left:S.left,right:S.right,photo:S.photo,together:S.together,notes:S.notes}));}catch(e){}
 }
 function saveLocalSoon(){clearTimeout(lsTimer);lsTimer=setTimeout(saveLocalNow,300);}
 function checkUnlock(){if(mergedUp.left&&mergedUp.right&&localLocked){localLocked=false;saveLocalSoon();}}
 function merge(a,b){for(var k in b){if(b[k]&&typeof b[k]==='object'){a[k]=merge(a[k]&&typeof a[k]==='object'?a[k]:{},b[k]);}else a[k]=b[k];}return a;}
 function queueWrite(path,patch){
   var own=/^(love|photos)\/(left|right)$/.exec(path); if(own&&!canEditSide(own[2]))return;
+  if(own&&own[1]==='love'&&EMAIL)patch=merge(JSON.parse(JSON.stringify(patch)),{owner:EMAIL});
   saveLocalSoon(); markDirty(path,patch);
   if(!db){setStatus('local');return;}
   if(!canWrite)return;
@@ -901,6 +928,38 @@ function lockSides(){
   if(OWNER_ACTIVE){var kids=$('me-seg').children;SIDES.forEach(function(sd,i){if(kids[i]&&!canEditSide(sd))kids[i].disabled=true;});}
   $('note-send').disabled=OWNER_ACTIVE&&!MYSIDE; $('note-text').readOnly=OWNER_ACTIVE&&!MYSIDE;
   whoamiText();
+}
+function updateResume(){
+  var bar=$('resumebar'); if(!OWNER_ACTIVE||!MYSIDE){bar.hidden=true;return;}
+  var left=F.filter(function(f){return !ans(MYSIDE,f.k).trim();}).length;
+  bar.hidden=false; $('resume').textContent=left?('Continue where you left off ('+left+' left)'):'Your side is complete. Review your answers';
+}
+function afterLoad(){
+  if(!OWNER_ACTIVE||!MYSIDE)return;
+  var n=fillCount(MYSIDE), mine=S.notes.filter(function(x){return (x.from==='right'?'right':'left')===MYSIDE;}).length;
+  toast('Welcome back, '+nameOf(MYSIDE)+'. Loaded '+n+' of '+F.length+' saved answers'+(safeImg(S.photo[MYSIDE])?', your photo':'')+(mine?' and '+mine+' love note'+(mine===1?'':'s'):'')+'.');
+  updateResume(); renderOverview();
+}
+function jumpToField(side,k){
+  $('search').value=''; $('unfilled').checked=false;
+  $('chips').querySelectorAll('.chip').forEach(function(x){x.setAttribute('aria-pressed',x.dataset.cat===''?'true':'false');});
+  showTab('table'); applyFilter();
+  requestAnimationFrame(function(){
+    var row=k&&rows[k]; if(!row)return; row.scrollIntoView({behavior:reduced()?'auto':'smooth',block:'center'});
+    var c=cells[side]&&cells[side][k]; if(c){var cell=c.inp.parentNode;cell.classList.add('pulse');setTimeout(function(){cell.classList.remove('pulse');},2200);}
+  });
+}
+function renderMine(){
+  var card=$('mine-card'); if(!OWNER_ACTIVE||!MYSIDE){card.hidden=true;return;}
+  card.hidden=false;
+  var em=window.__bookEmail||'', filled=fillCount(MYSIDE), nn=S.notes.filter(function(x){return (x.from==='right'?'right':'left')===MYSIDE;}).length;
+  $('mine-sub').textContent=(em?em+'. ':'')+filled+' of '+F.length+' answers saved'+(safeImg(S.photo[MYSIDE])?', photo saved':'')+', '+nn+(nn===1?' love note':' love notes')+'. Tap a row to change it.';
+  var html='';
+  CATS.forEach(function(c){
+    var items=F.filter(function(f){return f.cat===c.id&&ans(MYSIDE,f.k).trim();}); if(!items.length)return;
+    html+='<div class="mine-cat">'+esc(c.name)+'</div>'+items.map(function(f){var v=f.type==='date'?fmtDate(ans(MYSIDE,f.k)):ans(MYSIDE,f.k).trim();return '<button class="jump mine-row" type="button" data-field="'+esc(f.k)+'"><span>'+esc(ICONS[f.k]||'')+' '+esc(f.label)+'</span><span>'+esc(v.length>90?v.slice(0,90)+'…':v)+'</span></button>';}).join('');
+  });
+  $('mine').innerHTML=html||'<p class="sub">Nothing saved yet. Use “Continue where you left off” to start.</p>';
 }
 function noWriteMode(){
   if(!canWrite)return; canWrite=false; setStatus('nosave');
@@ -1188,7 +1247,7 @@ function derived(){
     [$('me-seg'),$('about-seg')].forEach(function(h){var b=h.children[i];if(b&&b.textContent!==nameOf(side))b.textContent=nameOf(side);});
   });
   decorateAll();
-  if(OWNER_ACTIVE)whoamiText();
+  if(OWNER_ACTIVE){whoamiText();updateResume();}
   renderOverview();
   renderQuiz(false);
 }
@@ -1368,7 +1427,8 @@ function wireTop(){
   document.addEventListener('keydown',function(e){if(e.key==='Escape'&&!$('pick').hidden)closePick();});
   $('sheet').addEventListener('click',function(e){if(e.target===$('sheet'))closeSheet();});
   document.addEventListener('keydown',function(e){if(e.key==='Escape'&&!$('sheet').hidden)closeSheet();});
-  $('tab-overview').addEventListener('click',function(e){var b=e.target.closest('[data-jump]');if(b)jumpTo(b.dataset.jump);});
+  $('tab-overview').addEventListener('click',function(e){var b=e.target.closest('[data-jump]');if(b){jumpTo(b.dataset.jump);return;}var f=e.target.closest('[data-field]');if(f&&MYSIDE)jumpToField(MYSIDE,f.dataset.field);});
+  $('resume').addEventListener('click',function(){var first=F.filter(function(f){return !ans(MYSIDE,f.k).trim();})[0];jumpToField(MYSIDE,first?first.k:(F[0]&&F[0].k));});
 }
 function jumpTo(cat){
   showTab('table');
@@ -1502,6 +1562,7 @@ function renderOverviewNow(){
   var ms=nextMonthsary();
   h+=ms?kpi(ms.days===0?'Today':String(ms.days),ms.k%12===0?'days to year '+(ms.k/12):'days to month '+ms.k,ms.date.toLocaleDateString(undefined,{day:'numeric',month:'long',year:'numeric'})):kpi('—','next monthsary','Add your date under the names');
   $('kpis').innerHTML=h;
+  renderMine();
   /* rings */
   $('rings').innerHTML='<div class="ringbox">'+svgRing(pctOf(fl,tot),'left',112)+'<strong>'+esc(L)+'</strong><small>'+fl+' of '+tot+'</small></div><div class="ringbox">'+svgRing(pctOf(fr,tot),'right',112)+'<strong>'+esc(R)+'</strong><small>'+fr+' of '+tot+'</small></div>';
   /* common */
@@ -1781,7 +1842,7 @@ function gotLive(snap,src){
   if(src)LOADED[src]=1;
   if(!firstLive){firstLive=true;clearTimeout(loadTimer);if(!anyBusy()&&!hasDirty())setStatus('saved');}
   if(!allLoaded&&LOADED['side-left']&&LOADED['side-right']&&LOADED.us&&LOADED.photos&&LOADED.notes){
-    allLoaded=true; document.body.classList.remove('is-loading');
+    allLoaded=true; document.body.classList.remove('is-loading'); afterLoad();
     try{localStorage.setItem('bookOfUs.migrated.v1','1');}catch(e){}
     if(!anyBusy()&&!hasDirty()&&canWrite)setStatus('saved');
   }
@@ -1804,9 +1865,8 @@ function restoreFrom(text){
   if(parseDate(o.together)){S.together=o.together;queueWrite('love/us',{together:o.together});}
   pullInputs(); derived(); toast(n?'Backup restored.':'That backup had nothing to restore.');
 }
-async function init(){
-  LOCAL0=readLocal();
-  if(LOCAL0&&typeof LOCAL0==='object'){
+function applyLocal(LOCAL0){
+  if(!LOCAL0||typeof LOCAL0!=='object')return;
     SIDES.forEach(function(side){
       var l=LOCAL0[side]; if(!l||typeof l!=='object')return;
       S[side].name=typeof l.name==='string'?l.name.slice(0,40):'';
@@ -1817,6 +1877,9 @@ async function init(){
     if(parseDate(LOCAL0.together))S.together=LOCAL0.together;
     if(Array.isArray(LOCAL0.notes))S.notes=LOCAL0.notes.filter(function(n){return n&&typeof n.text==='string';}).slice(0,200).map(function(n){return {id:String(n.id||('l'+n.at)),from:n.from==='right'?'right':'left',text:n.text.slice(0,600),at:+n.at||0};});
   }
+async function init(){
+  LOCAL0=window.__bookSync?null:readLocal();
+  if(LOCAL0&&typeof LOCAL0==='object')applyLocal(LOCAL0);
   if(MIGRATED)LOCAL0=null;
   if(window.__bookSync)document.body.classList.add('is-loading');
   buildBackground(); wireTop();
@@ -1858,8 +1921,12 @@ async function init(){
     try{var u=await window.claude.use('user'); if(u){var cw=await u.can('data.write'); if(cw===false){noWriteMode();}}}catch(e){}
   initDictation();
   if(window.__bookSync){
-    var who=await window.__bookWho; OWNER_ACTIVE=true; MYSIDE=(SIDE_BY_EMAIL&&SIDE_BY_EMAIL[String(who||'').toLowerCase()])||null;
-    Object.keys(DIRTY).forEach(function(p){var m=/^(love|photos)\/(left|right)$/.exec(p);if(m&&!canEditSide(m[2]))delete DIRTY[p];}); saveDirty();
+    var who=await window.__bookWho, em=String(who||'').toLowerCase(); OWNER_ACTIVE=true; MYSIDE=(SIDE_BY_EMAIL&&SIDE_BY_EMAIL[em])||null;
+    if(!MYSIDE&&em){try{for(var si=0;si<SIDES.length;si++){var sn=await db.doc('love/'+SIDES[si]).get();var dd=sn.exists?sn.data():null;if(dd&&String(dd.owner||'').toLowerCase()===em){MYSIDE=SIDES[si];break;}}}catch(e){}}
+    adoptJournal(em);
+    var ownCopy=em?readLocal(em):null, legacyCopy=readLocal(), paintFrom=ownCopy||legacyCopy;
+    if(paintFrom&&typeof paintFrom==='object'){applyLocal(paintFrom);pullInputs();derived();}
+    LOCAL0=(!MIGRATED&&!ownCopy)?legacyCopy:null;
     lockSides();
   }
   localLocked=true; setStatus('connecting');
