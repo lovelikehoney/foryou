@@ -328,6 +328,12 @@ img{max-width:100%}
 .mine-row span:last-child{flex:1;overflow-wrap:anywhere;color:var(--ink)}
 .cell.pulse .field{animation:pulse 1.8s ease-out}
 @keyframes pulse{0%,100%{box-shadow:0 0 0 0 transparent}25%{box-shadow:0 0 0 4px var(--side)}}
+
+.lastsaved{font-size:.74rem;color:var(--muted);text-align:center;margin-top:3px}
+.syncwarn{text-align:center;margin:10px auto 0;max-width:560px;border:1px solid #c9604a;color:#ffb4a2;border-radius:12px;padding:8px 12px}
+:root[data-theme="light"] .syncwarn{color:#9b2c1a}
+.cell.flash .field{animation:flash 1.7s ease-out}
+@keyframes flash{0%{background:color-mix(in srgb,var(--side) 45%,transparent)}100%{background:var(--surface)}}
 </style></head><body>
 
 <div class="wrap">
@@ -348,6 +354,7 @@ img{max-width:100%}
   </section>
 
   <p class="notice whoami" id="whoami" hidden></p>
+  <p class="notice syncwarn" id="syncwarn" hidden></p>
   <div class="resumebar" id="resumebar" hidden><button class="btn solid" id="resume" type="button"></button></div>
   <div class="since">
     <label for="together">Together since</label>
@@ -500,8 +507,8 @@ var SIDE_BY_EMAIL = {"victoregbuonu7@gmail.com":"left","gabbierosney@gmail.com":
   function fail(e){
     var s=(e&&e.status)||0, c=e&&e.code;
     if(isAuthErr(e))return {code:'unauthenticated',message:'Session ended'};
-    if(c==='42501'||s===403)return {code:'invalid_argument',message:'Not allowed'};
-    return {code:'unavailable',message:(e&&e.message)||'Unavailable'};
+    if(c==='42501'||s===403)return {code:'invalid_argument',message:'Not allowed',detail:(c||s)+': '+((e&&e.message)||'')};
+    return {code:'unavailable',message:(e&&e.message)||'Unavailable',detail:((e&&e.code)?e.code+': ':'')+((e&&e.message)||'')};
   }
   async function sbCall(make){
     var r;
@@ -516,11 +523,24 @@ var SIDE_BY_EMAIL = {"victoregbuonu7@gmail.com":"left","gabbierosney@gmail.com":
   }
   function meta(){return {fromCache:false,hasPendingWrites:false};}
   function docSnap(id,d){return {id:id,exists:d!=null,data:function(){return d==null?undefined:d;},metadata:meta()};}
-  async function getDoc(path){var r=await sbCall(function(){return sb.from('docs').select('data').eq('path',path).maybeSingle();});if(r.error)throw fail(r.error);return r.data?r.data.data:null;}
+  var STAMPS={};
+  window.__bookStamp=function(p){return STAMPS[p]||null;};
+  async function pollStamps(){
+    if(document.hidden)return;
+    try{
+      var r=await sb.from('docs').select('path,updated_at'); if(r.error||!r.data)return;
+      var changed=false,seen={};
+      r.data.forEach(function(x){if(!/^(love|photos|notes)\//.test(x.path))return;seen[x.path]=1;if(STAMPS[x.path]!==x.updated_at)changed=true;});
+      Object.keys(STAMPS).forEach(function(p){if(STAMPS[p]&&!seen[p])changed=true;});
+      if(changed)rerunAll();
+    }catch(e){}
+  }
+  window.__bookPoll=pollStamps;
+  async function getDoc(path){var r=await sbCall(function(){return sb.from('docs').select('data,updated_at').eq('path',path).maybeSingle();});if(r.error)throw fail(r.error);STAMPS[path]=r.data?r.data.updated_at:null;return r.data?r.data.data:null;}
   async function putDoc(path,data){var r=await sbCall(function(){return sb.from('docs').upsert({path:path,data:data,updated_at:new Date().toISOString()});});if(r.error)throw fail(r.error);}
   async function listCol(col){
-    var r=await sbCall(function(){return sb.from('docs').select('path,data').like('path',col+'/%');}); if(r.error)throw fail(r.error);
-    var pre=col+'/'; return r.data.filter(function(x){return x.path.indexOf('/',pre.length)<0;}).map(function(x){return {id:x.path.slice(pre.length),data:x.data};});
+    var r=await sbCall(function(){return sb.from('docs').select('path,data,updated_at').like('path',col+'/%');}); if(r.error)throw fail(r.error);
+    var pre=col+'/'; r.data.forEach(function(x){STAMPS[x.path]=x.updated_at;}); return r.data.filter(function(x){return x.path.indexOf('/',pre.length)<0;}).map(function(x){return {id:x.path.slice(pre.length),data:x.data};});
   }
   function watch(fetcher,deliver,onErr){
     var last=null,dead=false;
@@ -559,7 +579,7 @@ var SIDE_BY_EMAIL = {"victoregbuonu7@gmail.com":"left","gabbierosney@gmail.com":
           if(r.error)throw fail(r.error);
           if(!r.data){await putDoc(path,d);rerunAll();return;}
           var merged=deepMerge(r.data.data||{},d), stamp=r.data.updated_at, now=new Date().toISOString();
-          var u=await sbCall(function(){return sb.from('docs').update({data:merged,updated_at:now}).eq('path',path).eq('updated_at',stamp).select('path');});
+          var u=await sbCall(function(){var q=sb.from('docs').update({data:merged,updated_at:now}).eq('path',path);if(i<3)q=q.eq('updated_at',stamp);return q.select('path');});
           if(u.error)throw fail(u.error);
           if(u.data&&u.data.length){rerunAll();return;}
         }
@@ -600,8 +620,9 @@ var SIDE_BY_EMAIL = {"victoregbuonu7@gmail.com":"left","gabbierosney@gmail.com":
   function enter(){
     if(done){gate.hidden=true;rerunAll();if(window.__bookResume)window.__bookResume();return;}
     done=true; gate.hidden=true; signedInResolve();
-    sb.channel('docs-live').on('postgres_changes',{event:'*',schema:'public',table:'docs'},rerunAll).subscribe();
-    setInterval(rerunAll,20000);
+    sb.channel('docs-live').on('postgres_changes',{event:'*',schema:'public',table:'docs'},rerunAll).subscribe(function(st){window.__bookRT=st;});
+    setInterval(rerunAll,30000); setInterval(pollStamps,5000);
+    document.addEventListener('visibilitychange',function(){if(!document.hidden)pollStamps();});
     var so=document.createElement('button');so.className='signout';so.type='button';so.textContent='Sign out';
     so.addEventListener('click',function(){sb.auth.signOut().then(function(){location.reload();});});
     var host=document.querySelector('.since'); if(host)host.appendChild(so);
@@ -828,7 +849,7 @@ function setStatus(kind){
 
 /* ---------- saving ---------- */
 var W={}, timers={};
-var OWNER_ACTIVE=false, MYSIDE=null, MIGRATED=false, allLoaded=false, LOADED={};
+var lastSyncErr=null, lastPartnerToast=0, OWNER_ACTIVE=false, MYSIDE=null, MIGRATED=false, allLoaded=false, LOADED={};
 try{MIGRATED=localStorage.getItem('bookOfUs.migrated.v1')==='1';}catch(e){}
 function canEditSide(side){return !OWNER_ACTIVE||side===MYSIDE;}
 var DIRTY_KEY='bookOfUs.unsynced.v1', DIRTY={}, retryT=null, EMAIL=null;
@@ -891,12 +912,13 @@ async function flush(path){
       if(snap.exists)await ref.update(patch); else await ref.set(patch);
       clearSent(path,patch);
     }catch(e){
-      failed=true;
+      failed=true; lastSyncErr=e;
       if(e&&e.code==='invalid_argument'){noWriteMode();}
       else if(e&&e.code==='quota_exceeded'){toast('This page is full. Remove a photo or note, then try again.');}
     }
   }
   w.busy=false;
+  showSyncWarn(failed);
   if(!canWrite)setStatus('nosave');
   else if(failed||hasDirty()){setStatus('retry');scheduleRetry();}
   else if(!anyBusy())setStatus('saved');
@@ -960,6 +982,56 @@ function renderMine(){
     html+='<div class="mine-cat">'+esc(c.name)+'</div>'+items.map(function(f){var v=f.type==='date'?fmtDate(ans(MYSIDE,f.k)):ans(MYSIDE,f.k).trim();return '<button class="jump mine-row" type="button" data-field="'+esc(f.k)+'"><span>'+esc(ICONS[f.k]||'')+' '+esc(f.label)+'</span><span>'+esc(v.length>90?v.slice(0,90)+'…':v)+'</span></button>';}).join('');
   });
   $('mine').innerHTML=html||'<p class="sub">Nothing saved yet. Use “Continue where you left off” to start.</p>';
+}
+function ago(iso){
+  var t=Date.parse(iso); if(!t)return ''; var sec=Math.max(0,Math.round((Date.now()-t)/1000));
+  if(sec<20)return 'just now'; if(sec<90)return 'a minute ago'; if(sec<3600)return Math.round(sec/60)+' min ago';
+  if(sec<86400)return Math.round(sec/3600)+(Math.round(sec/3600)===1?' hour ago':' hours ago');
+  return new Date(t).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'});
+}
+function updateStamps(){
+  if(!window.__bookStamp)return;
+  SIDES.forEach(function(side){
+    var host=refs[side]&&refs[side].nameIn; if(!host)return;
+    var d=refs[side].stamp; if(!d){d=el('div','lastsaved');host.insertAdjacentElement('afterend',d);refs[side].stamp=d;}
+    var st=window.__bookStamp('love/'+side);
+    d.textContent=(side===MYSIDE&&hasDirty())?'Saving…':(st?'Last saved '+ago(st):(window.__bookSync?'Nothing saved yet':''));
+  });
+}
+function showSyncWarn(failed){
+  var w=$('syncwarn'); if(!w)return;
+  if(!failed&&!hasDirty()){w.hidden=true;return;}
+  if(!failed)return;
+  var e=lastSyncErr||{}, why;
+  if(e.code==='invalid_argument')why='This account is not allowed to save to the shared book. Check the allowed emails and permissions in Supabase.';
+  else if(e.code==='unauthenticated')why='Your sign-in ended. Please sign in again.';
+  else why='The database could not be reached or is busy'+(e.detail?' ('+e.detail+')':'')+'.';
+  w.hidden=false; w.textContent='Your latest changes are not in the shared book yet, so your partner cannot see them. '+why+' They are kept safely on this device and will keep retrying.';
+}
+async function openCheck(){
+  var body=$('sheet-body'); body.innerHTML=''; $('sheet-title').textContent='Connection check'; $('sheet-note').textContent='Checking…'; $('sheet').hidden=false;
+  function line(ok,t){var d=el('div','rowline');d.appendChild(el('span',null,(ok===true?'✅ ':ok===false?'⚠️ ':'ℹ️ ')+t));body.appendChild(d);}
+  if(!db){line(false,'This page is not connected to a database, so nothing is shared.');$('sheet-note').textContent='';return;}
+  try{
+    line(true,'Signed in as '+(window.__bookEmail||'unknown')+(MYSIDE?'. Your side: '+nameOf(MYSIDE)+'.':'. This email is not linked to a side.'));
+    var counts={};
+    for(var i=0;i<SIDES.length;i++){
+      var sd=SIDES[i], sn=await db.doc('love/'+sd).get(), dd=sn.exists?(sn.data()||{}):null, a=(dd&&dd.answers)||{};
+      counts[sd]=Object.keys(a).filter(function(k){return String(a[k]).trim();}).length;
+      var st=window.__bookStamp&&window.__bookStamp('love/'+sd);
+      line(counts[sd]>0?true:null,nameOf(sd)+'’s side in the shared book: '+counts[sd]+' of '+F.length+' answers'+(st?', last saved '+ago(st):', nothing saved yet')+'.');
+    }
+    var other=MYSIDE==='left'?'right':(MYSIDE==='right'?'left':null);
+    if(other&&!counts[other])line(null,nameOf(other)+' has not saved anything to the shared book yet. Ask them to type an answer and check that their badge says All saved.');
+    try{await db.doc('presence/'+(MYSIDE||'viewer')).set({at:Date.now(),by:window.__bookEmail||''});line(true,'Saving to the shared book works for this account.');}
+    catch(e){line(false,'Saving is blocked for this account'+(e&&e.detail?' ('+e.detail+')':'')+'. Check the allowed emails and permissions in Supabase.');}
+    line(window.__bookRT==='SUBSCRIBED'?true:null,window.__bookRT==='SUBSCRIBED'?'Live updates are on.':'Live updates are not available, so the page checks for new changes every 5 seconds instead.');
+    var n=Object.keys(DIRTY).length;
+    line(n?false:true,n?'Changes from this device are still waiting to be saved.':'Nothing is waiting to be saved.');
+    $('sheet-note').textContent='Done.';
+  }catch(e){line(false,'Could not read the shared book'+(e&&e.detail?' ('+e.detail+')':'')+'.');$('sheet-note').textContent='';}
+  var b=el('button','opt'); b.type='button'; b.appendChild(el('strong',null,'Sync now')); b.appendChild(el('span',null,'Send anything waiting and fetch the latest from your partner.'));
+  b.addEventListener('click',function(){replayDirty();if(window.__bookRerun)window.__bookRerun();toast('Syncing…');closeSheet();}); body.appendChild(b);
 }
 function noWriteMode(){
   if(!canWrite)return; canWrite=false; setStatus('nosave');
@@ -1248,6 +1320,7 @@ function derived(){
   });
   decorateAll();
   if(OWNER_ACTIVE){whoamiText();updateResume();}
+  updateStamps();
   renderOverview();
   renderQuiz(false);
 }
@@ -1438,6 +1511,7 @@ function jumpTo(cat){
 var sheetFrom=null;
 function openSheet(kind){
   var body=$('sheet-body'); body.innerHTML=''; sheetFrom=document.activeElement;
+  if(kind==='check'){openCheck();return;}
   function opt(title,desc,fn){var b=el('button','opt'); b.type='button'; b.appendChild(el('strong',null,title)); b.appendChild(el('span',null,desc)); b.addEventListener('click',function(){b.disabled=true;Promise.resolve().then(fn).catch(function(e){if(!e||e.name!=='AbortError')toast('That did not work here. Try another option.');}).then(function(){b.disabled=false;});}); body.appendChild(b);}
   if(kind==='save'){
     $('sheet-title').textContent='Save your book';
@@ -1833,8 +1907,14 @@ function onSide(side,snap){
     checkUnlock();
   }
   var ov=overlay('love/'+side,{name:rn,answers:ra}); rn=typeof ov.name==='string'?ov.name:rn; ra=ov.answers||ra;
+  var oldA=S[side].answers||{}, oldN=S[side].name||'';
+  var changedKeys=(allLoaded&&OWNER_ACTIVE&&side!==MYSIDE)?Object.keys(ra).filter(function(k){return String(oldA[k]||'')!==String(ra[k]||'');}):[];
   S[side].name=rn; S[side].answers=ra;
   gotLive(snap,'side-'+side); pullInputs(); derived(); saveLocalSoon();
+  if(changedKeys.length){
+    changedKeys.forEach(function(k){var c=cells[side][k];if(c){var cell=c.inp.parentNode;cell.classList.add('flash');setTimeout(function(){cell.classList.remove('flash');},1800);}});
+    if(Date.now()-lastPartnerToast>4000){lastPartnerToast=Date.now();toast(nameOf(side)+' just updated '+changedKeys.length+(changedKeys.length===1?' answer.':' answers.'));}
+  }
 }
 var loadTimer=null;
 function gotLive(snap,src){
@@ -1936,7 +2016,8 @@ async function init(){
   window.addEventListener('online',replayDirty); window.addEventListener('pagehide',replayDirty);
   document.addEventListener('visibilitychange',function(){replayDirty();});
   setInterval(function(){if(hasDirty())replayDirty();},15000);
-  $('status').style.cursor='pointer'; $('status').addEventListener('click',function(){if(hasDirty()){replayDirty();toast('Trying to save now.');}});
+  $('status').style.cursor='pointer'; $('status').title='Tap to check the connection'; $('status').addEventListener('click',function(){if(hasDirty())replayDirty();openSheet('check');});
+  setInterval(updateStamps,20000);
   loadTimer=setTimeout(function(){if(!firstLive){setStatus('slow');localLocked=false;}},10000);
   var onErr=function(){setStatus(allLoaded?'error':'loaderr');localLocked=false;};
   var live=function(snap){return !(snap.metadata&&snap.metadata.fromCache);};
