@@ -334,6 +334,19 @@ img{max-width:100%}
 :root[data-theme="light"] .syncwarn{color:#9b2c1a}
 .cell.flash .field{animation:flash 1.7s ease-out}
 @keyframes flash{0%{background:color-mix(in srgb,var(--side) 45%,transparent)}100%{background:var(--surface)}}
+
+body{overflow-wrap:anywhere}
+textarea.nameinput{resize:none;overflow:hidden;display:block;margin:0 auto;line-height:1.25;min-height:1.7em;max-width:320px}
+.seg button{white-space:normal}
+.pill{white-space:normal;text-align:center}
+.notice .linkbtn{display:inline}
+
+/* ---- wrap long text everywhere ---- */
+body,button,input,textarea,h1,h2,h3,p,span,strong,small,label{overflow-wrap:anywhere}
+.tab,.chip,.btn,.pickbtn,.opt,.seg button,.jump{white-space:normal}
+textarea.nameinput{white-space:pre-wrap;word-break:break-word}
+.person .info,.person .barlabel,.lastsaved,.whoami,.syncwarn,.notice,.kpi b,.kpi span,.ringbox strong,.ringbox small,.rowline span,.tag,.card h3,.legend span,.vs,.lastnote,.cbar .nm,.mine-row span{overflow-wrap:anywhere;word-break:break-word;min-width:0}
+.rowline{align-items:flex-start}
 </style></head><body>
 
 <div class="wrap">
@@ -355,6 +368,7 @@ img{max-width:100%}
 
   <p class="notice whoami" id="whoami" hidden></p>
   <p class="notice syncwarn" id="syncwarn" hidden></p>
+  <p class="notice syncwarn" id="nowrite" hidden></p>
   <div class="resumebar" id="resumebar" hidden><button class="btn solid" id="resume" type="button"></button></div>
   <div class="since">
     <label for="together">Together since</label>
@@ -406,7 +420,7 @@ img{max-width:100%}
       </div>
       <p class="notice" id="mic-hint" hidden>Voice typing is not available in this view. On a phone, tap the microphone on your keyboard to speak an answer.</p>
       <p class="notice" id="localnote" hidden>Your details are saved on this device only. To share them between the two of you, open this page from its link in Claude.</p>
-      <p class="notice" id="nowrite" hidden></p>
+      
     </div>
     <div id="facts"></div>
     <p class="empty-filter" id="nomatch" hidden>No facts match. Clear the search or the filters.</p>
@@ -1000,6 +1014,7 @@ function updateStamps(){
 }
 function showSyncWarn(failed){
   var w=$('syncwarn'); if(!w)return;
+  if(!canWrite){w.hidden=true;return;}
   if(!failed&&!hasDirty()){w.hidden=true;return;}
   if(!failed)return;
   var e=lastSyncErr||{}, why;
@@ -1024,20 +1039,34 @@ async function openCheck(){
     var other=MYSIDE==='left'?'right':(MYSIDE==='right'?'left':null);
     if(other&&!counts[other])line(null,nameOf(other)+' has not saved anything to the shared book yet. Ask them to type an answer and check that their badge says All saved.');
     try{await db.doc('presence/'+(MYSIDE||'viewer')).set({at:Date.now(),by:window.__bookEmail||''});line(true,'Saving to the shared book works for this account.');}
-    catch(e){line(false,'Saving is blocked for this account'+(e&&e.detail?' ('+e.detail+')':'')+'. Check the allowed emails and permissions in Supabase.');}
+    catch(e){line(false,'Saving is blocked for this account'+(e&&e.detail?' ('+e.detail+')':'')+'. The email is probably missing from the allowed list.');var fx=el('button','opt');fx.type='button';fx.appendChild(el('strong',null,'Copy the fix for Supabase'));fx.appendChild(el('span',null,'Paste it in Supabase, SQL Editor, then Run, and come back here.'));fx.addEventListener('click',function(){copyText(sqlFix()).then(function(){toast('Copied.');});});body.appendChild(fx);}
     line(window.__bookRT==='SUBSCRIBED'?true:null,window.__bookRT==='SUBSCRIBED'?'Live updates are on.':'Live updates are not available, so the page checks for new changes every 5 seconds instead.');
     var n=Object.keys(DIRTY).length;
     line(n?false:true,n?'Changes from this device are still waiting to be saved.':'Nothing is waiting to be saved.');
     $('sheet-note').textContent='Done.';
   }catch(e){line(false,'Could not read the shared book'+(e&&e.detail?' ('+e.detail+')':'')+'.');$('sheet-note').textContent='';}
   var b=el('button','opt'); b.type='button'; b.appendChild(el('strong',null,'Sync now')); b.appendChild(el('span',null,'Send anything waiting and fetch the latest from your partner.'));
-  b.addEventListener('click',function(){replayDirty();if(window.__bookRerun)window.__bookRerun();toast('Syncing…');closeSheet();}); body.appendChild(b);
+  b.addEventListener('click',function(){if(!canWrite){retryWrites();}else replayDirty();if(window.__bookRerun)window.__bookRerun();toast('Syncing…');closeSheet();}); body.appendChild(b);
 }
+function sqlFix(){
+  var em=String(window.__bookEmail||'your@email.com').replace(/'/g,"''"), side=MYSIDE||((SIDE_BY_EMAIL&&SIDE_BY_EMAIL[em.toLowerCase()])||'');
+  return "-- Supabase: SQL Editor > New query > paste > Run\n"
+   +"insert into public.allowed (email) values ('"+em+"') on conflict do nothing;\n"
+   +"-- Only needed if you also ran supabase-ownership.sql:\nalter table public.allowed add column if not exists side text;\n"
+   +(side?"update public.allowed set side = '"+side+"' where lower(email) = lower('"+em+"');\n":"-- update public.allowed set side = 'left' (Him) or 'right' (Her) where lower(email) = lower('"+em+"');\n");
+}
+function retryWrites(){canWrite=true;$('nowrite').hidden=true;setStatus('retry');replayDirty();toast('Trying to save again…');}
 function noWriteMode(){
   if(!canWrite)return; canWrite=false; setStatus('nosave');
-  var em=window.__bookEmail||'This account';
-  $('nowrite').textContent=em+' is not on the approved list, so what you type is kept on this device only and is not shared. Add the email to the allowed table in Supabase (see supabase-setup.sql), then sign in again.';
-  $('nowrite').hidden=false; toast('This account cannot save to the shared book yet. Your changes stay on this device.');
+  var em=window.__bookEmail||'This account', w=$('nowrite'), why=(lastSyncErr&&lastSyncErr.detail)?' ('+lastSyncErr.detail+')':'';
+  w.textContent='';
+  w.appendChild(document.createTextNode('Supabase refused to save for '+em+why+'. This usually means the email is not in the allowed list yet (or its side is not set), so your changes stay on this device and your partner cannot see them. '));
+  var b1=el('button','linkbtn','Copy the fix for Supabase'); b1.type='button';
+  b1.addEventListener('click',function(){copyText(sqlFix()).then(function(){toast('Copied. Paste it in Supabase, SQL Editor, then Run.');},function(){toast('Could not copy.');});});
+  var b2=el('button','linkbtn','Try saving again'); b2.type='button'; b2.addEventListener('click',retryWrites);
+  w.appendChild(b1); w.appendChild(document.createTextNode(' · ')); w.appendChild(b2);
+  w.hidden=false; $('syncwarn').hidden=true;
+  toast('Saving to the shared book is blocked for this account. Your changes stay on this device.');
 }
 function setReadOnly(ro){
   document.querySelectorAll('.field:not(.guess),.nameinput,#together').forEach(function(e){e.readOnly=ro;if(e.type==='date')e.disabled=ro;});
@@ -1055,8 +1084,9 @@ function buildPerson(side){
   var fi=document.createElement('input'); fi.type='file'; fi.accept='image/*'; fi.setAttribute('aria-label','Choose a photo');
   fi.addEventListener('change',function(){if(fi.files&&fi.files[0])handlePhoto(side,fi.files[0]);fi.value='';});
   av.appendChild(r.img);av.appendChild(r.initial);av.appendChild(cam);av.appendChild(fi);
-  r.nameIn=el('input','nameinput'); r.nameIn.type='text'; r.nameIn.maxLength=40; r.nameIn.placeholder=DEFAULT_NAME[side]; r.nameIn.setAttribute('aria-label','Name for the '+side+' side');
-  r.nameIn.addEventListener('input',function(){S[side].name=r.nameIn.value;saveLocalSoon();markDirty('love/'+side,{name:r.nameIn.value});derived();clearTimeout(timers['n'+side]);timers['n'+side]=setTimeout(function(){queueWrite('love/'+side,{name:r.nameIn.value});},650);});
+  r.nameIn=document.createElement('textarea'); r.nameIn.className='nameinput'; r.nameIn.rows=1; r.nameIn.maxLength=80; r.nameIn.placeholder=DEFAULT_NAME[side]; r.nameIn.setAttribute('aria-label','Name for the '+side+' side');
+  r.nameIn.addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();r.nameIn.blur();}});
+  r.nameIn.addEventListener('input',function(){autosize(r.nameIn);S[side].name=r.nameIn.value;saveLocalSoon();markDirty('love/'+side,{name:r.nameIn.value});derived();clearTimeout(timers['n'+side]);timers['n'+side]=setTimeout(function(){queueWrite('love/'+side,{name:r.nameIn.value});},650);});
   r.nameIn.addEventListener('blur',function(){if(timers['n'+side]){clearTimeout(timers['n'+side]);delete timers['n'+side];queueWrite('love/'+side,{name:r.nameIn.value});}});
   r.info=el('div','facts-line','');
   var bar=el('div','bar'); r.fill=el('i'); bar.appendChild(r.fill);
@@ -1697,7 +1727,7 @@ function autosize(t){
   if(!t||t.tagName!=='TEXTAREA'||!t.offsetParent)return;
   t.style.height='auto'; t.style.height=(t.scrollHeight+(t.offsetHeight-t.clientHeight))+'px';
 }
-function sizeAll(){SIDES.forEach(function(sd){F.forEach(function(f){var c=cells[sd][f.k];if(c)autosize(c.inp);});});}
+function sizeAll(){SIDES.forEach(function(sd){if(refs[sd]&&refs[sd].nameIn)autosize(refs[sd].nameIn);F.forEach(function(f){var c=cells[sd][f.k];if(c)autosize(c.inp);});});}
 function setAnswer(side,k,val){
   var c=cells[side][k]; c.inp.value=val; c.inp.dispatchEvent(new Event('input',{bubbles:true}));
   flushNow(side,k,val); autosize(c.inp);
@@ -2017,7 +2047,7 @@ async function init(){
   document.addEventListener('visibilitychange',function(){replayDirty();});
   setInterval(function(){if(hasDirty())replayDirty();},15000);
   $('status').style.cursor='pointer'; $('status').title='Tap to check the connection'; $('status').addEventListener('click',function(){if(hasDirty())replayDirty();openSheet('check');});
-  setInterval(updateStamps,20000);
+  setInterval(updateStamps,20000); setInterval(function(){if(!canWrite&&hasDirty())retryWrites();},60000);
   loadTimer=setTimeout(function(){if(!firstLive){setStatus('slow');localLocked=false;}},10000);
   var onErr=function(){setStatus(allLoaded?'error':'loaderr');localLocked=false;};
   var live=function(snap){return !(snap.metadata&&snap.metadata.fromCache);};
