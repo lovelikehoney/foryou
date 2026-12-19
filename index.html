@@ -347,6 +347,9 @@ body,button,input,textarea,h1,h2,h3,p,span,strong,small,label{overflow-wrap:anyw
 textarea.nameinput{white-space:pre-wrap;word-break:break-word}
 .person .info,.person .barlabel,.lastsaved,.whoami,.syncwarn,.notice,.kpi b,.kpi span,.ringbox strong,.ringbox small,.rowline span,.tag,.card h3,.legend span,.vs,.lastnote,.cbar .nm,.mine-row span{overflow-wrap:anywhere;word-break:break-word;min-width:0}
 .rowline{align-items:flex-start}
+
+.since{flex-wrap:wrap;justify-content:center;row-gap:8px}
+.since textarea.nameinput{max-width:260px}
 </style></head><body>
 
 <div class="wrap">
@@ -373,6 +376,8 @@ textarea.nameinput{white-space:pre-wrap;word-break:break-word}
   <div class="since">
     <label for="together">Together since</label>
     <input type="date" id="together">
+    <label for="origin">We both hail from</label>
+    <textarea id="origin" class="nameinput" rows="1" maxlength="80" placeholder="Hometown or state"></textarea>
   </div>
 
   <nav class="tabs" role="tablist" aria-label="Sections">
@@ -386,6 +391,7 @@ textarea.nameinput{white-space:pre-wrap;word-break:break-word}
   <!-- OVERVIEW -->
   <section id="tab-overview" role="tabpanel" aria-label="Overview">
     <div class="kpis" id="kpis"></div>
+    <div class="card" id="places-card" style="margin-top:14px"><h3>Where we’re from</h3><div id="places"></div></div>
     <div class="card" id="mine-card" style="margin-top:14px" hidden><h3>Your saved details</h3><p class="sub" id="mine-sub"></p><div id="mine"></div></div>
     <div class="grid2">
       <div class="card"><h3>Pages written</h3><div class="rings" id="rings"></div></div>
@@ -763,7 +769,8 @@ var RAW=[
  ['nickname','Nickname','basics','text','What friends call them',1],
  ['dob','Date of birth','basics','date','',1],
  ['birthplace','Place of birth','basics','text','City, country'],
- ['city','Where they live now','basics','text','City'],
+ ['hometown','Where they hail from','basics','text','Hometown or state of origin'],
+ ['city','City they live in','basics','text','City'],
  ['phone','Phone number','basics','tel','',1],
  ['occupation','Work or dream job','basics','text',''],
  ['education','Education','basics','text',''],
@@ -816,7 +823,7 @@ var KNOWN={};F.forEach(function(f){KNOWN[f.k]=1;});
 var DEFAULT_NAME={left:'Him',right:'Her'};
 
 /* ---------- state ---------- */
-var S={left:{name:'',answers:{}},right:{name:'',answers:{}},photo:{left:'',right:''},together:'',notes:[]};
+var S={left:{name:'',answers:{}},right:{name:'',answers:{}},photo:{left:'',right:''},together:'',origin:'',notes:[]};
 var db=null, dict=null, dl=null, canWrite=true, firstLive=false;
 var cells={left:{},right:{}}, rows={}, secs={};
 var refs={left:{},right:{}};
@@ -908,7 +915,7 @@ function lsKey(){return LS_KEY+((window.__bookSync&&EMAIL)?'.'+EMAIL:'');}
 function saveLocalNow(){
   if(localLocked)return;
   if(window.__bookSync&&!EMAIL)return;
-  try{localStorage.setItem(lsKey(),JSON.stringify({v:1,left:S.left,right:S.right,photo:S.photo,together:S.together,notes:S.notes}));}catch(e){}
+  try{localStorage.setItem(lsKey(),JSON.stringify({v:1,left:S.left,right:S.right,photo:S.photo,together:S.together,origin:S.origin,notes:S.notes}));}catch(e){}
 }
 function saveLocalSoon(){clearTimeout(lsTimer);lsTimer=setTimeout(saveLocalNow,300);}
 function checkUnlock(){if(mergedUp.left&&mergedUp.right&&localLocked){localLocked=false;saveLocalSoon();}}
@@ -992,6 +999,21 @@ function jumpToField(side,k){
     var row=k&&rows[k]; if(!row)return; row.scrollIntoView({behavior:reduced()?'auto':'smooth',block:'center'});
     var c=cells[side]&&cells[side][k]; if(c){var cell=c.inp.parentNode;cell.classList.add('pulse');setTimeout(function(){cell.classList.remove('pulse');},2200);}
   });
+}
+function renderPlaces(){
+  var L=nameOf('left'),R=nameOf('right'), rows=[];
+  function from(side){return ans(side,'hometown').trim()||ans(side,'birthplace').trim();}
+  var shared=(S.origin||'').trim()||((from('left')&&from('left').toLowerCase()===from('right').toLowerCase())?from('left'):'');
+  rows.push(['We both hail from',shared||'Add it under the names']);
+  [['left',L],['right',R]].forEach(function(p){
+    var f=from(p[0]),b=ans(p[0],'birthplace').trim(),c=ans(p[0],'city').trim();
+    rows.push([p[1]+' hails from',f||'Not added yet']);
+    if(b&&b!==f)rows.push([p[1]+' was born in',b]);
+    rows.push([p[1]+' lives in',c||'Not added yet']);
+  });
+  var cl=ans('left','city').trim(),cr=ans('right','city').trim(),note='';
+  if(cl&&cr)note=cl.toLowerCase()===cr.toLowerCase()?'You both live in '+cl+'.':L+' in '+cl+', '+R+' in '+cr+'.';
+  $('places').innerHTML=rows.map(function(r){return '<div class="rowline"><span>'+esc(r[0])+'</span><span>'+esc(r[1])+'</span></div>';}).join('')+(note?'<p class="sub" style="margin-top:8px">'+esc(note)+'</p>':'');
 }
 function renderMine(){
   var card=$('mine-card'); if(!OWNER_ACTIVE||!MYSIDE){card.hidden=true;return;}
@@ -1095,10 +1117,10 @@ function buildPerson(side){
   r.nameIn.addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();r.nameIn.blur();}});
   r.nameIn.addEventListener('input',function(){autosize(r.nameIn);S[side].name=r.nameIn.value;saveLocalSoon();markDirty('love/'+side,{name:r.nameIn.value});derived();clearTimeout(timers['n'+side]);timers['n'+side]=setTimeout(function(){queueWrite('love/'+side,{name:r.nameIn.value});},650);});
   r.nameIn.addEventListener('blur',function(){if(timers['n'+side]){clearTimeout(timers['n'+side]);delete timers['n'+side];queueWrite('love/'+side,{name:r.nameIn.value});}});
-  r.info=el('div','facts-line','');
+  r.info=el('div','facts-line',''); r.place=el('div','facts-line','');
   var bar=el('div','bar'); r.fill=el('i'); bar.appendChild(r.fill);
   r.barLabel=el('div','bar-label','');
-  host.appendChild(av);host.appendChild(r.nameIn);host.appendChild(r.info);host.appendChild(bar);host.appendChild(r.barLabel);
+  host.appendChild(av);host.appendChild(r.nameIn);host.appendChild(r.info);host.appendChild(r.place);host.appendChild(bar);host.appendChild(r.barLabel);
 }
 function handlePhoto(side,file){
   if(!canEditSide(side)){toast('You can only change your own photo.');return;}
@@ -1338,6 +1360,9 @@ function derived(){
     var r=refs[side], img=safeImg(S.photo[side]);
     if(img){r.img.src=img;r.img.hidden=false;r.initial.textContent='';}else{r.img.hidden=true;r.initial.textContent=nameOf(side).charAt(0).toUpperCase();}
     r.info.textContent=dobInfo(ans(side,'dob'))||'Add a birthday to see their age and sign';
+    var hf=(ans(side,'hometown').trim()||ans(side,'birthplace').trim()), lv=ans(side,'city').trim(), pl=[];
+    if(hf)pl.push('Hails from '+hf); if(lv)pl.push('Lives in '+lv);
+    r.place.textContent=pl.join(' · ');
     var filled=F.filter(function(f){return ans(side,f.k).trim();}).length;
     r.fill.style.width=Math.round(filled/F.length*100)+'%';
     r.barLabel.textContent=filled+' of '+F.length+' written';
@@ -1367,6 +1392,7 @@ function pullInputs(){
     var r=refs[side]; if(document.activeElement!==r.nameIn)r.nameIn.value=S[side].name||'';
   });
   var t=$('together'); if(document.activeElement!==t)t.value=S.together||'';
+  var og=$('origin'); if(document.activeElement!==og){og.value=S.origin||'';}
   sizeAll();
 }
 
@@ -1449,6 +1475,7 @@ function renderQuiz(force){
 function buildKeepsake(){
   var L=nameOf('left'),R=nameOf('right'),out=['OUR BOOK OF US','',L+' & '+R];
   if(S.together)out.push('Together since '+fmtDate(S.together));
+  if(S.origin)out.push('We both hail from '+S.origin);
   out.push('');
   CATS.forEach(function(c){
     out.push(c.name.toUpperCase()); out.push('');
@@ -1673,6 +1700,7 @@ function renderOverviewNow(){
   var ms=nextMonthsary();
   h+=ms?kpi(ms.days===0?'Today':String(ms.days),ms.k%12===0?'days to year '+(ms.k/12):'days to month '+ms.k,ms.date.toLocaleDateString(undefined,{day:'numeric',month:'long',year:'numeric'})):kpi('—','next monthsary','Add your date under the names');
   $('kpis').innerHTML=h;
+  renderPlaces();
   renderMine();
   /* rings */
   $('rings').innerHTML='<div class="ringbox">'+svgRing(pctOf(fl,tot),'left',112)+'<strong>'+esc(L)+'</strong><small>'+fl+' of '+tot+'</small></div><div class="ringbox">'+svgRing(pctOf(fr,tot),'right',112)+'<strong>'+esc(R)+'</strong><small>'+fr+' of '+tot+'</small></div>';
@@ -1729,12 +1757,12 @@ function renderOverviewNow(){
 }
 
 /* ---------- icons, colours, flowers, background ---------- */
-var ICONS={fullname:'🪪',nickname:'🏷️',dob:'🎂',birthplace:'📍',city:'🏠',phone:'📞',occupation:'💼',education:'🎓',languages:'🗣️',height:'📏',blood:'🩸',genotype:'🧬',allergies:'🤧',size:'👟',parents:'👪',siblings:'👫',bestfriend:'🤝',faith:'🙏',food:'🍲',fruit:'🍎',drink:'🥤',dessert:'🍰',snack:'🍿',color:'🎨',flower:'🌸',scent:'🧴',outfit:'👗',song:'🎵',artist:'🎤',movie:'🎬',series:'📺',book:'📖',hobby:'🎯',sport:'⚽',destination:'✈️',season:'🌦️',relax:'🛋️',weekend:'🏖️',dream:'🌠',fear:'😨',lovelang:'💞',childhood:'🧸',proud:'🏆',laugh:'😂',annoys:'😒',firstmeet:'👀',firstdate:'🍷',favus:'💕',oursong:'🎶',petname:'💌'};
+var ICONS={fullname:'🪪',nickname:'🏷️',dob:'🎂',birthplace:'📍',hometown:'🏡',city:'🏙️',phone:'📞',occupation:'💼',education:'🎓',languages:'🗣️',height:'📏',blood:'🩸',genotype:'🧬',allergies:'🤧',size:'👟',parents:'👪',siblings:'👫',bestfriend:'🤝',faith:'🙏',food:'🍲',fruit:'🍎',drink:'🥤',dessert:'🍰',snack:'🍿',color:'🎨',flower:'🌸',scent:'🧴',outfit:'👗',song:'🎵',artist:'🎤',movie:'🎬',series:'📺',book:'📖',hobby:'🎯',sport:'⚽',destination:'✈️',season:'🌦️',relax:'🛋️',weekend:'🏖️',dream:'🌠',fear:'😨',lovelang:'💞',childhood:'🧸',proud:'🏆',laugh:'😂',annoys:'😒',firstmeet:'👀',firstdate:'🍷',favus:'💕',oursong:'🎶',petname:'💌'};
 function autosize(t){
   if(!t||t.tagName!=='TEXTAREA'||!t.offsetParent)return;
   t.style.height='auto'; t.style.height=(t.scrollHeight+(t.offsetHeight-t.clientHeight))+'px';
 }
-function sizeAll(){SIDES.forEach(function(sd){if(refs[sd]&&refs[sd].nameIn)autosize(refs[sd].nameIn);F.forEach(function(f){var c=cells[sd][f.k];if(c)autosize(c.inp);});});}
+function sizeAll(){var og=$('origin');if(og)autosize(og);SIDES.forEach(function(sd){if(refs[sd]&&refs[sd].nameIn)autosize(refs[sd].nameIn);F.forEach(function(f){var c=cells[sd][f.k];if(c)autosize(c.inp);});});}
 function setAnswer(side,k,val){
   var c=cells[side][k]; c.inp.value=val; c.inp.dispatchEvent(new Event('input',{bubbles:true}));
   flushNow(side,k,val); autosize(c.inp);
@@ -1965,7 +1993,7 @@ function gotLive(snap,src){
   }
 }
 function backupJson(){
-  return JSON.stringify({v:1,app:'Our Book of Us',left:{name:S.left.name,answers:S.left.answers},right:{name:S.right.name,answers:S.right.answers},photo:S.photo,together:S.together,notes:S.notes.map(function(n){return {from:n.from,text:n.text,at:n.at};})},null,1);
+  return JSON.stringify({v:1,app:'Our Book of Us',left:{name:S.left.name,answers:S.left.answers},right:{name:S.right.name,answers:S.right.answers},photo:S.photo,together:S.together,origin:S.origin,notes:S.notes.map(function(n){return {from:n.from,text:n.text,at:n.at};})},null,1);
 }
 function restoreFrom(text){
   var o; try{o=JSON.parse(text);}catch(e){toast('That does not look like a backup.');return;}
@@ -1980,6 +2008,7 @@ function restoreFrom(text){
     var u=o.photo&&safeImg(o.photo[side]); if(u){S.photo[side]=u;queueWrite('photos/'+side,{data:u});n++;}
   });
   if(parseDate(o.together)){S.together=o.together;queueWrite('love/us',{together:o.together});}
+  if(typeof o.origin==='string'&&o.origin.trim()){S.origin=o.origin.slice(0,80);queueWrite('love/us',{origin:S.origin});}
   pullInputs(); derived(); toast(n?'Backup restored.':'That backup had nothing to restore.');
 }
 function applyLocal(LOCAL0){
@@ -1992,6 +2021,7 @@ function applyLocal(LOCAL0){
       if(LOCAL0.photo&&typeof LOCAL0.photo==='object')S.photo[side]=safeImg(LOCAL0.photo[side]);
     });
     if(parseDate(LOCAL0.together))S.together=LOCAL0.together;
+    if(typeof LOCAL0.origin==='string')S.origin=LOCAL0.origin;
     if(Array.isArray(LOCAL0.notes))S.notes=LOCAL0.notes.filter(function(n){return n&&typeof n.text==='string';}).slice(0,200).map(function(n){return {id:String(n.id||('l'+n.at)),from:n.from==='right'?'right':'left',text:n.text.slice(0,600),at:+n.at||0};});
   }
 async function init(){
@@ -2004,6 +2034,9 @@ async function init(){
   document.querySelectorAll('.tab').forEach(function(t){t.addEventListener('click',function(){showTab(t.dataset.tab);});});
   try{buildPerson('left'); buildPerson('right'); buildTable(); buildSlides(); renderSegs(); pullInputs(); derived(); renderNotes(); renderQuiz(true); applyFilter();}catch(e){if(window.__bookErr)window.__bookErr('start-up: '+(e&&e.message));}
   $('note-send').addEventListener('click',sendNote);
+  $('origin').addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();$('origin').blur();}});
+  $('origin').addEventListener('input',function(){var v=$('origin').value;autosize($('origin'));S.origin=v;saveLocalSoon();markDirty('love/us',{origin:v});derived();clearTimeout(timers.origin);timers.origin=setTimeout(function(){delete timers.origin;queueWrite('love/us',{origin:v});},400);});
+  $('origin').addEventListener('blur',function(){if(timers.origin){clearTimeout(timers.origin);delete timers.origin;queueWrite('love/us',{origin:$('origin').value});}});
   $('together').addEventListener('change',function(){S.together=$('together').value;derived();queueWrite('love/us',{together:S.together});});
   try{dl=(window.claude&&window.claude.use)?await window.claude.use('downloads'):null;}catch(e){dl=null;}
   $('bk-download').addEventListener('click',function(){
@@ -2066,10 +2099,10 @@ async function init(){
   var extra={photos:false,together:false,notes:false};
   SIDES.forEach(function(side){db.doc('love/'+side).onSnapshot(function(snap){onSide(side,snap);},onErr);});
   db.doc('love/us').onSnapshot(function(snap){
-    var d=snap.exists?(snap.data()||{}):{}, t=typeof d.together==='string'?d.together:'';
+    var d=snap.exists?(snap.data()||{}):{}, t=typeof d.together==='string'?d.together:'', og=typeof d.origin==='string'?d.origin:'';
     if(live(snap)&&!extra.together){extra.together=true;if(!t&&canWrite&&LOCAL0&&parseDate(LOCAL0.together)){t=LOCAL0.together;queueWrite('love/us',{together:t});}}
-    var odt=DIRTY['love/us']; if(odt&&typeof odt.together==='string')t=odt.together;
-    S.together=t; gotLive(snap,'us'); pullInputs(); derived(); saveLocalSoon();
+    var odt=DIRTY['love/us']; if(odt&&typeof odt.together==='string')t=odt.together; if(odt&&typeof odt.origin==='string')og=odt.origin;
+    S.origin=og; S.together=t; gotLive(snap,'us'); pullInputs(); derived(); saveLocalSoon();
   },onErr);
   db.collection('photos').onSnapshot(function(snap){
     var p={left:'',right:''}; snap.docs.forEach(function(d){if(d.id==='left'||d.id==='right'){var x=d.data()||{};p[d.id]=safeImg(x.data);}});
